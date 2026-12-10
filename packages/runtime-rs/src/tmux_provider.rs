@@ -266,24 +266,42 @@ impl TmuxClient {
         self.run(&args);
     }
 
-    pub fn select_sidebar_pane_for_session(&self, session_name: &str) {
-        let Some(window_id) = self
-            .list_windows()
-            .into_iter()
-            .find(|window| window.session_name == session_name && window.active)
-            .map(|window| window.id)
-        else {
+    /// When the session's active window has its sidebar focused, focus the
+    /// window's last-used content pane instead, falling back to its first one.
+    pub fn select_main_pane_for_session(&self, session_name: &str) {
+        let target = exact_session_window_target(session_name);
+        let output = self.run(&[
+            "list-panes",
+            "-t",
+            &target,
+            "-F",
+            "#{pane_id}\t#{pane_active}\t#{pane_last}\t#{pane_title}",
+        ]);
+        let panes: Vec<(&str, bool, bool, bool)> = output
+            .stdout
+            .lines()
+            .filter_map(|line| {
+                let mut parts = line.split('\t');
+                let id = parts.next()?;
+                let active = parts.next()? == "1";
+                let last = parts.next()? == "1";
+                let sidebar = parts.next()? == "opensessions-sidebar";
+                Some((id, active, last, sidebar))
+            })
+            .collect();
+        if !panes
+            .iter()
+            .any(|&(_, active, _, sidebar)| active && sidebar)
+        {
             return;
-        };
-        let Some(sidebar_pane) = self
-            .list_panes(PaneScope::Window(&window_id))
-            .into_iter()
-            .find(|pane| pane.title == "opensessions-sidebar")
-            .map(|pane| pane.id)
-        else {
-            return;
-        };
-        self.select_pane(&sidebar_pane);
+        }
+        let content = || panes.iter().filter(|&&(_, _, _, sidebar)| !sidebar);
+        if let Some(&(id, ..)) = content()
+            .find(|&&(_, _, last, _)| last)
+            .or_else(|| content().next())
+        {
+            self.select_pane(id);
+        }
     }
 
     pub fn new_session(&self, name: Option<&str>, cwd: Option<&str>) -> String {
@@ -1021,7 +1039,7 @@ impl MuxProvider for TmuxProvider {
 
     fn switch_session(&self, name: &str, client_tty: Option<&str>) {
         self.client.switch_client_to_session(name, client_tty);
-        self.client.select_sidebar_pane_for_session(name);
+        self.client.select_main_pane_for_session(name);
     }
 
     fn client_tty_for_pane(&self, pane_id: &str) -> Option<String> {
@@ -2547,8 +2565,9 @@ mod tests {
     }
 
     #[test]
-    fn switching_sessions_focuses_the_destination_sidebar() {
+    fn switching_sessions_moves_focus_off_the_destination_sidebar() {
         struct SwitchRunner {
+            panes: &'static str,
             calls: Mutex<Vec<Vec<String>>>,
         }
 
@@ -2556,11 +2575,7 @@ mod tests {
             fn run(&self, args: &[String]) -> CommandOutput {
                 self.calls.lock().unwrap().push(args.to_vec());
                 let stdout = match args.first().map(String::as_str) {
-                    Some("list-windows") => "@2\t$2\tbeta\t0\tbeta\t1\t2",
-                    Some("list-panes") => concat!(
-                        "%2\tbeta\t@2\t0\t0\t1\t/dev/ttys2\t11\t/tmp\tzsh\tzsh\t80\t24\t0\t79\n",
-                        "%3\tbeta\t@2\t0\t1\t0\t/dev/ttys3\t12\t/tmp\topensessions-sidebar\topensessions-sidebar\t36\t24\t0\t35"
-                    ),
+                    Some("list-panes") => self.panes,
                     _ => "",
                 };
                 CommandOutput {
@@ -2571,18 +2586,36 @@ mod tests {
             }
         }
 
-        let runner = Arc::new(SwitchRunner {
-            calls: Mutex::new(Vec::new()),
-        });
-        let provider = TmuxProvider::new(runner.clone());
+        let selected_panes = |panes: &'static str| {
+            let runner = Arc::new(SwitchRunner {
+                panes,
+                calls: Mutex::new(Vec::new()),
+            });
+            TmuxProvider::new(runner.clone()).switch_session("beta", Some("/dev/ttys001"));
+            let calls = runner.calls.lock().unwrap();
+            calls
+                .iter()
+                .filter(|call| call.first().map(String::as_str) == Some("select-pane"))
+                .map(|call| call[2].clone())
+                .collect::<Vec<_>>()
+        };
 
-        provider.switch_session("beta", Some("/dev/ttys001"));
-
-        assert!(runner.calls.lock().unwrap().contains(&vec![
-            "select-pane".to_string(),
-            "-t".to_string(),
-            "%3".to_string(),
-        ]));
+        // Sidebar focused: the last-used content pane wins over the first one.
+        assert_eq!(
+            selected_panes(concat!(
+                "%3\t1\t0\topensessions-sidebar\n",
+                "%4\t0\t0\tzsh\n",
+                "%5\t0\t1\tnvim"
+            )),
+            vec!["%5"]
+        );
+        // Sidebar focused with no last pane: fall back to the first content pane.
+        assert_eq!(
+            selected_panes("%3\t1\t0\topensessions-sidebar\n%4\t0\t0\tzsh"),
+            vec!["%4"]
+        );
+        // A content pane already focused keeps focus.
+        assert!(selected_panes("%3\t0\t1\topensessions-sidebar\n%4\t1\t0\tzsh").is_empty());
     }
 
     struct PanePidRunner {

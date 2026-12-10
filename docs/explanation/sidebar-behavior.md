@@ -71,9 +71,9 @@ Restarting the opensessions server (update, crash, SIGTERM, `q`) must not silent
 - with no recorded choice (first start in a tmux server), the server starts hidden as before and the first toggle shows the sidebar
 - `toggle.sh` skips its toggle when its own `ensure_server` call just started a server that already restored sidebars; otherwise the restore would be undone immediately
 
-### Session switching keeps the sidebar in control
+### Session switching focuses the main pane
 
-Clicking a tmux session in the sidebar should switch to that session and leave focus in that session's sidebar pane. This keeps the global sidebar interaction continuous while navigating.
+Switching to a tmux session, whether from the sidebar (click, `Enter`, `Tab`, number keys) or a keybinding, should leave focus in the destination's main pane so typing goes to the work, not to sidebar shortcuts. tmux restores the destination window's last active pane, which is the sidebar whenever the user last left that session from it; in that case the server selects the window's last-used content pane instead (or its first content pane). Press `prefix o s` (or `prefix C-s`) to return to the sidebar.
 
 Agent-row activation is different: it may switch sessions first, then intentionally focus the target agent pane.
 
@@ -160,7 +160,7 @@ That means:
 - when a stale flat window expands on return, restoring Fixed Sidebar Width must preserve the relative widths of its content panes rather than giving all reclaimed space to the sidebar's nearest neighbor
 - transient sidebar widths produced while tmux settles after a session/window switch must not redefine the global width
 - switching immediately after a slider or managed divider change converges to its new Fixed Sidebar Width; unrelated tmux resize observations are not adopted
-- switching from a sidebar session row should leave focus on the destination sidebar pane, not the destination main pane
+- switching sessions should leave focus on the destination main pane, not the destination sidebar pane
 
 Without a custom order, sessions are listed in tmux creation order (`$N` session id). `#{session_created}` has whole-second resolution, so sessions created in the same second must not fall back to name order; otherwise `Tab` and number-key targets depend on whether the clock ticked between creations. When a session closes, its clients fall back to the previous session (else the next); the tmux hook scripts that close a session without the server use the same creation order.
 
@@ -386,7 +386,7 @@ Before shipping any sidebar behavior change, verify all of these.
 - command-driven `resize-pane` changes snap back to Fixed Sidebar Width
 - dragging the OpenSessions divider with the default tmux mouse binding persists and fans out the new Fixed Sidebar Width, even while focus remains in the main pane
 - switching sessions immediately after manual/sidebar/tmux resize preserves Fixed Sidebar Width
-- clicking a session row leaves focus in the destination sidebar pane
+- clicking a session row leaves focus in the destination main pane
 - resizing the whole terminal does not redefine the persisted width
 - in `sidebar | pane1 | pane2`, killing or exiting `pane1` leaves `sidebar` fixed-width and lets `pane2` absorb the freed width
 - background windows land at the current width without visible proportional flash
