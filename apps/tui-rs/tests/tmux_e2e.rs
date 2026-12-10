@@ -3399,10 +3399,16 @@ for _ in range(3000):
     }
 
     fn target_debug_bin(&self, name: &str) -> PathBuf {
+        // Test binaries live in target/debug/deps on older Cargo and in
+        // target/debug/build/<crate>/<hash>/out on newer Cargo; binaries stay
+        // in target/debug, so take the nearest ancestor that has one.
         let current = std::env::current_exe().expect("current exe");
-        let deps = current.parent().expect("deps dir");
-        let debug = deps.parent().expect("target debug dir");
-        debug.join(name)
+        current
+            .ancestors()
+            .skip(1)
+            .map(|dir| dir.join(name))
+            .find(|candidate| candidate.is_file())
+            .unwrap_or_else(|| panic!("no {name} binary above {}", current.display()))
     }
 }
 
