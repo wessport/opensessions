@@ -15,6 +15,7 @@ The intended test surface is product E2E only: each test creates real fake git r
 | Two attached tmux clients can keep independent active rows instead of a global server focus row overriding every sidebar. | `tmux_sidebar_multiple_clients_keep_independent_active_rows` |
 | Two different tmux sockets have isolated ports, servers, width state, and sidebar state, including recorded sidebar visibility. | `tmux_sidebar_state_is_isolated_per_tmux_socket` |
 | A restarted server restores visible sidebars in every window, and shutdown does not record the sidebar as hidden. | `tmux_sidebar_restarted_server_restores_visible_sidebars` |
+| A plugin reload restart (SIGTERM plus a deleted pid file) still ends with a live sidebar in every window while the old sidebars wind down. | `tmux_sidebar_plugin_reload_restart_keeps_a_live_sidebar_in_every_window` |
 | A sidebar hidden by toggle stays hidden across a server restart, ensure requests, and session switches. | `tmux_sidebar_restarted_server_keeps_hidden_sidebar_hidden` |
 | `q` in a normal/main tmux pane does not quit opensessions. | `tmux_sidebar_q_in_main_pane_does_not_quit_opensessions` |
 | Pane topology repair must not let tmux permanently donate freed space to the sidebar. | `tmux_sidebar_pane_exit_does_not_steal_sidebar_width` |

@@ -1245,6 +1245,62 @@ fn tmux_sidebar_restarted_server_restores_visible_sidebars() {
 }
 
 #[test]
+fn tmux_sidebar_plugin_reload_restart_keeps_a_live_sidebar_in_every_window() {
+    let _guard = e2e_serial_guard();
+    let mut lab = started_lab("opensessions-e2e-reload-restart");
+
+    // Restart the way opensessions.tmux does when the install path or version
+    // changes: SIGTERM the server and delete its pid file, then let the next
+    // hook start a successor as soon as the old process is gone, while the old
+    // generation's sidebar clients are still winding down.
+    let old_sidebars = lab
+        .sidebar_panes()
+        .into_iter()
+        .map(|pane| pane.pane)
+        .collect::<Vec<_>>();
+    let mut old = lab.server.take().expect("server process");
+    let status = Command::new("kill")
+        .args(["-TERM", &old.id().to_string()])
+        .status()
+        .expect("send SIGTERM");
+    assert!(status.success());
+    let _ = fs::remove_file(lab.root.join("server.pid"));
+    old.wait().expect("old server exit");
+    lab.start_server();
+
+    // The old sidebars can look alive at first; judge only once they are gone
+    // or dead (or have had ample time to exit).
+    let settle = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < settle {
+        let live = lab.tmux(["list-panes", "-a", "-F", "#{pane_id} #{pane_dead}"]);
+        if !old_sidebars
+            .iter()
+            .any(|pane| live.lines().any(|line| line == format!("{pane} 0")))
+        {
+            break;
+        }
+        sleep(Duration::from_millis(100));
+    }
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let mut missing = lab.windows_without_live_sidebar();
+    while !missing.is_empty() && Instant::now() < deadline {
+        sleep(Duration::from_millis(250));
+        missing = lab.windows_without_live_sidebar();
+    }
+    assert!(
+        missing.is_empty(),
+        "every window must end up with a live sidebar after a reload restart; missing={missing:?}\npanes:\n{}\nlogs:\n{}",
+        lab.tmux([
+            "list-panes",
+            "-a",
+            "-F",
+            "#{window_id} #{pane_id} title=#{pane_title} dead=#{pane_dead}"
+        ]),
+        lab.logs(),
+    );
+}
+
+#[test]
 fn tmux_sidebar_restarted_server_keeps_hidden_sidebar_hidden() {
     let _guard = e2e_serial_guard();
     let mut lab = started_lab("opensessions-e2e-restore-hidden");
@@ -3017,6 +3073,32 @@ for _ in range(3000):
             self.sidebar_panes(),
             self.logs(),
         );
+    }
+
+    /// Windows that lack a live (not dead) sidebar pane.
+    fn windows_without_live_sidebar(&self) -> Vec<String> {
+        let listing = self.tmux([
+            "list-panes",
+            "-a",
+            "-F",
+            "#{window_id}\t#{pane_title}\t#{pane_dead}",
+        ]);
+        let mut windows = std::collections::BTreeMap::new();
+        for line in listing.lines() {
+            let mut parts = line.split('\t');
+            let (Some(window), Some(title), Some(dead)) =
+                (parts.next(), parts.next(), parts.next())
+            else {
+                continue;
+            };
+            let live_sidebar = title == "opensessions-sidebar" && dead == "0";
+            *windows.entry(window.to_string()).or_insert(false) |= live_sidebar;
+        }
+        windows
+            .into_iter()
+            .filter(|(_, has_sidebar)| !has_sidebar)
+            .map(|(window, _)| window)
+            .collect()
     }
 
     fn wait_for_no_sidebar_processes(&self) {
