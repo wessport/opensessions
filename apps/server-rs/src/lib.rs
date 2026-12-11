@@ -1571,18 +1571,26 @@ impl StateSource for ReadOnlyMuxStateSource {
             provider.set_sidebar_width_hint(width);
             provider.setup_hooks(server_host, server_port, token_file);
         }
-        if self
-            .providers
-            .iter()
-            .any(|provider| !provider.list_sidebar_panes(None).is_empty())
-        {
-            self.sidebar_coordinator.lock().unwrap().mark_ready();
-            self.ensure_all_sidebars();
-        } else if self.recorded_sidebar_visibility() == Some(true) {
+        // Sidebar clients exit with the server they connected to and never
+        // reconnect, so any sidebar pane present now belongs to a previous
+        // generation that is still shutting down (a plugin reload deletes its
+        // pid file, so it skips its own cleanup). Counting those panes as
+        // present would leave their windows without a sidebar once they
+        // exit; replace them instead.
+        let mut replaced_previous_generation = false;
+        for provider in &self.providers {
+            for pane in provider.list_sidebar_panes(None) {
+                provider.kill_sidebar_pane(&pane.pane_id);
+                replaced_previous_generation = true;
+            }
+        }
+        if replaced_previous_generation || self.recorded_sidebar_visibility() == Some(true) {
             // A previous server generation exited (update, crash, SIGTERM)
             // and its sidebar clients exited with it. Restore the user's last
             // explicit choice exactly like toggle-on: every window, warming.
-            debug_log("setup_mux_hooks: restoring recorded visible sidebar");
+            debug_log(format!(
+                "setup_mux_hooks: restoring visible sidebar replaced_previous_generation={replaced_previous_generation}"
+            ));
             let warmup_until = (self.now_ms)().saturating_add(SIDEBAR_WARMUP_MS);
             self.sidebar_coordinator
                 .lock()
